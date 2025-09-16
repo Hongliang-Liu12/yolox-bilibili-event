@@ -131,7 +131,7 @@ if __name__ == "__main__":
     print(model.backbone)
     # 打印正在加载的权重文件路径
     # model_path ='/home/lhl/Git/yolox-pytorch-bilibili/yolox_only_weights.pth'
-    model_path ='/home/lhl/Git/yolox-pytorch-bilibili/logs/ep005-loss4.507-val_loss3.782.pth'
+    model_path ='/home/lhl/Git/yolox-bilibili-event/yolox_only_weights.pth'
     print(f"正在从 {model_path} 加载模型权重...")
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     state_dict = torch.load(model_path, map_location=device)
