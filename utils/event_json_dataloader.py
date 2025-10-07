@@ -11,7 +11,7 @@ from torch.utils.data.dataset import Dataset
 # 这一行保持不变，因为它在作为模块导入时是正确的
 # 当您独立运行此文件进行测试时，如果报错，请确保您的项目结构
 # 或者临时将 'from .utils import cvtColor' 改为 'from utils import cvtColor'
-from utils import cvtColor
+from .utils import cvtColor
 
 
 class EventJsonDataset(Dataset):
@@ -295,7 +295,7 @@ if __name__ == '__main__':
         from utils import cvtColor
 
     # --- 1. 修改这里的参数 ---
-    json_path = '/home/lhl/Git/datasets/EvDET200K/Event_Frame/annotations/test.json'  # 测试JSON文件路径
+    json_path = '/home/lhl/Git/datasets/EvDET200K/Event_Frame/annotations/train.json'  # 测试JSON文件路径
     image_root = '/home/lhl/Git/datasets/EvDET200K/Event_Frame/data'  # 图像根目录
     output_dir = "dataloader_test_images" 
     
