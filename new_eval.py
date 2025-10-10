@@ -4,25 +4,63 @@ import time
 import torch
 import numpy as np
 import cv2
+import torchvision
 
 from torch.utils.data import DataLoader
 from torchvision.datasets import CocoDetection
 from tqdm import tqdm
-from PIL import Image # <--- Import the Image module from Pillow
+from PIL import Image
 
-# 导入您项目中的模型和工具
 from nets.yolo import YoloBody
-from utils.utils import (cvtColor, get_classes, preprocess_input, resize_image)
-from utils.utils_bbox import decode_outputs, non_max_suppression
-
-# 导入COCO评估工具
 from pycocotools.coco import COCO
 from pycocotools.cocoeval import COCOeval
 
-# --- 步骤 1: 复用并集成您之前创建的DataLoader ---
+# --- Postprocess function from predict_test.py ---
+def postprocess(prediction, num_classes, conf_thre=0.7, nms_thre=0.45, class_agnostic=False):
+    box_corner = prediction.new(prediction.shape)
+    box_corner[:, :, 0] = prediction[:, :, 0] - prediction[:, :, 2] / 2
+    box_corner[:, :, 1] = prediction[:, :, 1] - prediction[:, :, 3] / 2
+    box_corner[:, :, 2] = prediction[:, :, 0] + prediction[:, :, 2] / 2
+    box_corner[:, :, 3] = prediction[:, :, 1] + prediction[:, :, 3] / 2
+    prediction[:, :, :4] = box_corner[:, :, :4]
 
+    output = [None for _ in range(len(prediction))]
+    for i, image_pred in enumerate(prediction):
+        if not image_pred.size(0):
+            continue
+        class_conf, class_pred = torch.max(image_pred[:, 5: 5 + num_classes], 1, keepdim=True)
+
+        conf_mask = (image_pred[:, 4] * class_conf.squeeze() >= conf_thre).squeeze()
+        detections = torch.cat((image_pred[:, :5], class_conf, class_pred.float()), 1)
+        detections = detections[conf_mask]
+        if not detections.size(0):
+            continue
+
+        if class_agnostic:
+            nms_out_index = torchvision.ops.nms(
+                detections[:, :4],
+                detections[:, 4] * detections[:, 5],
+                nms_thre,
+            )
+        else:
+            nms_out_index = torchvision.ops.batched_nms(
+                detections[:, :4],
+                detections[:, 4] * detections[:, 5],
+                detections[:, 6],
+                nms_thre,
+            )
+
+        detections = detections[nms_out_index]
+        if output[i] is None:
+            output[i] = detections
+        else:
+            output[i] = torch.cat((output[i], detections))
+
+    return output
+
+# --- Dataset Definition ---
 CLASS_NAMES = [
-    "people", "car", "bicycle", "electric bicycle", 
+    "people", "car", "bicycle", "electric bicycle",
     "basketball", "ping_pong", "goose", "cat", "bird", "UAV"
 ]
 
@@ -30,7 +68,6 @@ class Evdet200kCocoDataset(CocoDetection):
     def __init__(self, root_dir, split="test"):
         annotation_path = os.path.join(root_dir, "Event_Frame", "annotations", f"{split}.json")
         images_root = os.path.join(root_dir, "Event_Frame", "data")
-        
         super().__init__(root=images_root, annFile=annotation_path)
 
     def __getitem__(self, index):
@@ -38,43 +75,45 @@ class Evdet200kCocoDataset(CocoDetection):
         target = self.coco.loadAnns(self.coco.getAnnIds(imgIds=[img_id]))
         img_info = self.coco.loadImgs(img_id)[0]
         image_path = os.path.join(self.root, img_info['file_name'])
-
-        # Read with OpenCV
         image_np = cv2.imread(image_path)
-        # BGR to RGB
-        image_np = cv2.cvtColor(image_np, cv2.COLOR_BGR2RGB)
-        
+        # BGR to RGB is handled inside the collate_fn now if needed, but cv2 reads as BGR
         return image_np, target, img_info
-        
-def letterbox_collate_fn(batch):
-    """
-    为评估定制的collate_fn, 包含letterbox预处理
-    """
+
+# --- CORRECTED Collate Function ---
+def letterbox_collate_fn_corrected(batch):
     images, targets, img_infos = zip(*batch)
     
     processed_images = []
-    image_shapes = []
+    ratios = []
     
+    input_size = (640, 640) # Model input size
+
     for img in images:
-        image_shape = np.array(np.shape(img)[0:2])
-        image_shapes.append(image_shape)
+        # This block is a direct copy of the logic from predict_test.py
+        img_h, img_w = img.shape[:2]
+        scale = min(input_size[0] / img_h, input_size[1] / img_w)
+        ratios.append(scale)
+        new_w, new_h = int(img_w * scale), int(img_h * scale)
         
-        # --- FIX: Convert NumPy array to PIL Image before resizing ---
-        img_pil = Image.fromarray(img)
-        image_data = resize_image(img_pil, (640, 640), True)
-        # -------------------------------------------------------------
+        resized_img = cv2.resize(img, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
         
-        image_data = np.transpose(preprocess_input(np.array(image_data, dtype=np.float32)), (2, 0, 1))
-        processed_images.append(image_data)
+        # Manually create the padded image
+        padded_img = np.full((input_size[0], input_size[1], 3), 114, dtype=np.uint8)
+        padded_img[0:new_h, 0:new_w] = resized_img
         
+        # Transpose and make contiguous
+        padded_img = padded_img.transpose((2, 0, 1))
+        padded_img = np.ascontiguousarray(padded_img, dtype=np.float32)
+        
+        processed_images.append(padded_img)
+        
+    # Stack and convert to tensor
     images_batch = torch.from_numpy(np.array(processed_images))
     
-    return images_batch, list(targets), list(img_infos), list(image_shapes)
+    return images_batch, list(targets), list(img_infos), ratios
 
-# --- 步骤 2: 实现完整的评估流程 ---
-
+# --- Main Evaluation Logic ---
 def evaluate_model():
-    # --- 参数配置 ---
     root_dir = "/home/lhl/Git/datasets/EvDET200K"
     model_path = "/home/lhl/Git/yolox-bilibili-event/yolox_only_weights.pth"
     phi = 's'
@@ -84,50 +123,74 @@ def evaluate_model():
     nms_iou = 0.65
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
-    # --- 1. 加载数据集 ---
     print("Loading dataset...")
     val_dataset = Evdet200kCocoDataset(root_dir, split="test")
-    val_dataloader = DataLoader(val_dataset, batch_size=1, shuffle=False, num_workers=4, pin_memory=True, collate_fn=letterbox_collate_fn)
+    # Use the corrected collate function
+    val_dataloader = DataLoader(val_dataset, batch_size=1, shuffle=False, num_workers=4, pin_memory=True, collate_fn=letterbox_collate_fn_corrected)
     
     coco_gt = val_dataset.coco
     
-    # --- 2. 加载模型 ---
     print(f"Loading model from {model_path}...")
     model = YoloBody(num_classes=num_classes, phi=phi)
     model.load_state_dict(torch.load(model_path, map_location=device))
     model = model.to(device).eval()
     print("Model loaded.")
 
-    # --- 3. 评估循环 ---
     print("Starting evaluation...")
     results = []
-    total_forward_time = 0
-    total_nms_time = 0
     
-    for images, targets, img_infos, image_shapes in tqdm(val_dataloader, desc="Evaluating"):
-        images = images.to(device)
+    strides = [8, 16, 32]
+    hw = [(int(input_shape[0] / s), int(input_shape[1] / s)) for s in strides]
+    
+    for images, targets, img_infos, ratios in tqdm(val_dataloader, desc="Evaluating"):
+        images = images.to(device).float() # Ensure tensor is float
         
         with torch.no_grad():
-            start_time = time.time()
             outputs = model(images)
-            total_forward_time += (time.time() - start_time)
             
-            start_time = time.time()
-            outputs = decode_outputs(outputs, input_shape)
-            outputs = non_max_suppression(outputs, num_classes, input_shape, 
-                                          image_shapes[0], True, conf_thres=confidence, nms_thres=nms_iou)
-            total_nms_time += (time.time() - start_time)
+            outputs = torch.cat([x.flatten(start_dim=2) for x in outputs], dim=2).permute(0, 2, 1)
+            outputs[:, :, 4:] = torch.sigmoid(outputs[:, :, 4:])
 
-            if outputs[0] is not None:
-                top_label = np.array(outputs[0][:, 6], dtype='int32')
-                top_conf = outputs[0][:, 4] * outputs[0][:, 5]
-                top_boxes = outputs[0][:, :4]
+            grids = []
+            strides_tensor_list = []
+            for (hsize, wsize), stride in zip(hw, strides):
+                yv, xv = torch.meshgrid([torch.arange(hsize), torch.arange(wsize)], indexing="ij")
+                grid = torch.stack((xv, yv), 2).view(1, -1, 2)
+                grids.append(grid)
+                shape = grid.shape[:2]
+                strides_tensor_list.append(torch.full((*shape, 1), stride))
 
-                for i, c in list(enumerate(top_label)):
+            grids = torch.cat(grids, dim=1).type(outputs.dtype).to(device)
+            strides_tensor = torch.cat(strides_tensor_list, dim=1).type(outputs.dtype).to(device)
+
+            decoded_outputs = torch.cat([
+                (outputs[..., 0:2] + grids) * strides_tensor,
+                torch.exp(outputs[..., 2:4]) * strides_tensor,
+                outputs[..., 4:]
+            ], dim=-1)
+
+            final_outputs = postprocess(decoded_outputs, num_classes, confidence, nms_iou, class_agnostic=False)
+
+            if final_outputs[0] is not None:
+                final_outputs_cpu = final_outputs[0].cpu().numpy()
+                top_label = final_outputs_cpu[:, 6].astype('int32')
+                top_conf = final_outputs_cpu[:, 4] * final_outputs_cpu[:, 5]
+                top_boxes = final_outputs_cpu[:, :4]
+
+                ratio = ratios[0]
+                image_shape = img_infos[0] # Get original image info
+                h, w = image_shape['height'], image_shape['width']
+
+                top_boxes /= ratio
+                top_boxes[:, [0, 2]] = top_boxes[:, [0, 2]].clip(0, w)
+                top_boxes[:, [1, 3]] = top_boxes[:, [1, 3]].clip(0, h)
+
+                for i, c in enumerate(top_label):
                     predicted_class = c + 1
-                    box             = top_boxes[i]
-                    score           = float(top_conf[i])
+                    box = top_boxes[i]
+                    score = float(top_conf[i])
                     x1, y1, x2, y2 = box
+                    
                     coco_box = [float(x1), float(y1), float(x2 - x1), float(y2 - y1)]
                     
                     result = {
@@ -138,82 +201,17 @@ def evaluate_model():
                     }
                     results.append(result)
 
-    # --- 4. 计算并打印评估结果 ---
-    if len(results) == 0:
-        print("No detections were made.")
+    if not results:
+        print("No detections were made after processing all images.")
         return
         
+    print("\nEvaluating COCO mAP...")
     coco_dt = coco_gt.loadRes(results)
     coco_eval = COCOeval(coco_gt, coco_dt, 'bbox')
     
     coco_eval.evaluate()
     coco_eval.accumulate()
     coco_eval.summarize()
-
-    # --- 5. 打印推理时间 ---
-    num_images = len(val_dataset)
-    avg_forward_ms = (total_forward_time / num_images) * 1000
-    avg_nms_ms = (total_nms_time / num_images) * 1000
-    avg_inference_ms = avg_forward_ms + avg_nms_ms
-    
-    print("\n--- Inference Time ---")
-    print(f"Average forward time: {avg_forward_ms:.2f} ms, Average NMS time: {avg_nms_ms:.2f} ms, Average inference time: {avg_inference_ms:.2f} ms")
-    
-    # --- 6. 打印每个类别的AP和AR ---
-    print("\n--- Per Class AP & AR ---")
-    print_per_class_stats(coco_eval)
-
-
-def print_per_class_stats(coco_eval):
-    """
-    打印每个类别的AP和AR
-    """
-    precisions = coco_eval.eval['precision']
-    precision = precisions[0, :, :, 0, 2]
-
-    recalls = coco_eval.eval['recall']
-    recall = recalls[0, :, 0, 2]
-
-    ap = [np.mean(precision[:, i]) for i in range(precision.shape[1])]
-    ar = [np.mean(recall[:, i]) for i in range(recall.shape[1])]
-
-    print("per class AP:")
-    header = "| {:<18} | {:<7}| {:<11} | {:<7}| {:<11} | {:<7}|".format(
-        "class", "AP", "class", "AP", "class", "AP"
-    )
-    print(header)
-    print("|" + "-" * (len(header) - 2) + "|")
-
-    row_data = []
-    for i, class_name in enumerate(CLASS_NAMES):
-        row_data.append("{:<18}".format(class_name))
-        row_data.append("{:<7.3f}".format(ap[i] * 100))
-        if (i + 1) % 3 == 0 or i == len(CLASS_NAMES) - 1:
-            # Fill remaining columns if the last row is not full
-            while len(row_data) < 6:
-                row_data.append("")
-                row_data.append("")
-            print(f"| {row_data[0]} | {row_data[1]} | {row_data[2]} | {row_data[3]} | {row_data[4]} | {row_data[5]} |")
-            row_data = []
-            
-    print("\nper class AR:")
-    header = "| {:<18} | {:<7}| {:<11} | {:<7}| {:<11} | {:<7}|".format(
-        "class", "AR", "class", "AR", "class", "AR"
-    )
-    print(header)
-    print("|" + "-" * (len(header) - 2) + "|")
-
-    row_data = []
-    for i, class_name in enumerate(CLASS_NAMES):
-        row_data.append("{:<18}".format(class_name))
-        row_data.append("{:<7.3f}".format(ar[i] * 100))
-        if (i + 1) % 3 == 0 or i == len(CLASS_NAMES) - 1:
-            while len(row_data) < 6:
-                row_data.append("")
-                row_data.append("")
-            print(f"| {row_data[0]} | {row_data[1]} | {row_data[2]} | {row_data[3]} | {row_data[4]} | {row_data[5]} |")
-            row_data = []
-
 
 if __name__ == "__main__":
     evaluate_model()
