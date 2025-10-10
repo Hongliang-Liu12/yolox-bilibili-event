@@ -1,6 +1,4 @@
 import os
-import json
-import time
 import torch
 import numpy as np
 import cv2
@@ -126,7 +124,7 @@ def evaluate_model():
     print("Loading dataset...")
     val_dataset = Evdet200kCocoDataset(root_dir, split="test")
     # Use the corrected collate function
-    val_dataloader = DataLoader(val_dataset, batch_size=1, shuffle=False, num_workers=4, pin_memory=True, collate_fn=letterbox_collate_fn_corrected)
+    val_dataloader = DataLoader(val_dataset, batch_size=4, shuffle=False, num_workers=4, pin_memory=True, collate_fn=letterbox_collate_fn_corrected)
     
     coco_gt = val_dataset.coco
     
@@ -171,35 +169,39 @@ def evaluate_model():
 
             final_outputs = postprocess(decoded_outputs, num_classes, confidence, nms_iou, class_agnostic=False)
 
-            if final_outputs[0] is not None:
-                final_outputs_cpu = final_outputs[0].cpu().numpy()
-                top_label = final_outputs_cpu[:, 6].astype('int32')
-                top_conf = final_outputs_cpu[:, 4] * final_outputs_cpu[:, 5]
-                top_boxes = final_outputs_cpu[:, :4]
 
-                ratio = ratios[0]
-                image_shape = img_infos[0] # Get original image info
-                h, w = image_shape['height'], image_shape['width']
+            for batch_idx, output_per_image in enumerate(final_outputs):
+                if output_per_image is not None:
+                    final_outputs_cpu = output_per_image.cpu().numpy()
+                    top_label = final_outputs_cpu[:, 6].astype('int32')
+                    top_conf = final_outputs_cpu[:, 4] * final_outputs_cpu[:, 5]
+                    top_boxes = final_outputs_cpu[:, :4]
 
-                top_boxes /= ratio
-                top_boxes[:, [0, 2]] = top_boxes[:, [0, 2]].clip(0, w)
-                top_boxes[:, [1, 3]] = top_boxes[:, [1, 3]].clip(0, h)
+                    # 关键：使用每个图片对应的ratio和img_info，而不是只用第0个
+                    ratio = ratios[batch_idx]
+                    image_shape = img_infos[batch_idx] 
+                    h, w = image_shape['height'], image_shape['width']
 
-                for i, c in enumerate(top_label):
-                    predicted_class = c + 1
-                    box = top_boxes[i]
-                    score = float(top_conf[i])
-                    x1, y1, x2, y2 = box
-                    
-                    coco_box = [float(x1), float(y1), float(x2 - x1), float(y2 - y1)]
-                    
-                    result = {
-                        "image_id": img_infos[0]['id'],
-                        "category_id": predicted_class,
-                        "bbox": coco_box,
-                        "score": score,
-                    }
-                    results.append(result)
+                    top_boxes /= ratio
+                    top_boxes[:, [0, 2]] = top_boxes[:, [0, 2]].clip(0, w)
+                    top_boxes[:, [1, 3]] = top_boxes[:, [1, 3]].clip(0, h)
+
+                    for i, c in enumerate(top_label):
+                        predicted_class = c + 1
+                        box = top_boxes[i]
+                        score = float(top_conf[i])
+                        x1, y1, x2, y2 = box
+                        
+                        coco_box = [float(x1), float(y1), float(x2 - x1), float(y2 - y1)]
+                        
+                        result = {
+                            "image_id": img_infos[batch_idx]['id'], # 关键：使用正确的image_id
+                            "category_id": predicted_class,
+                            "bbox": coco_box,
+                            "score": score,
+                        }
+                        results.append(result)
+
 
     if not results:
         print("No detections were made after processing all images.")
