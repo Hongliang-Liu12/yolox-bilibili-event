@@ -5,7 +5,7 @@ VOCdevkit/
 datasets/
 Medical_Datasets/
 logs/
-
+inference_results/
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]

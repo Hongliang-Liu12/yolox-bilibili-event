@@ -147,15 +147,15 @@ if __name__ == "__main__":
     #   创建yolo模型
     #------------------------------------------------------#
     model = YoloBody(num_classes, phi)
-    weights_init(model)
+    # weights_init(model)
 
-    checkpoint = torch.load('/home/lhl/Git/YOLOX-main/YOLOX_outputs/evdet200k_80epoch_continue/yolox_base/last_epoch_ckpt.pth')
+    # checkpoint = torch.load('/home/lhl/Git/YOLOX-main/YOLOX_outputs/evdet200k_80epoch_continue/yolox_base/last_epoch_ckpt.pth')
 
-    # 2. 从字典中提取模型的 state_dict
-    # 错误信息显示，模型权重保存在一个名为 'model' 的键下。
-    model_state_dict = checkpoint['model']
-    torch.save(model_state_dict, './yolox_only_weights.pth')
-    model.load_state_dict(model_state_dict)
+    # # 2. 从字典中提取模型的 state_dict
+    # # 错误信息显示，模型权重保存在一个名为 'model' 的键下。
+    # model_state_dict = checkpoint['model']
+    # torch.save(model_state_dict, './yolox_only_weights.pth')
+    # model.load_state_dict(model_state_dict)
 
 
 

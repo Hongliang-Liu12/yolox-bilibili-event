@@ -110,10 +110,81 @@ def letterbox_collate_fn_corrected(batch):
     
     return images_batch, list(targets), list(img_infos), ratios
 
+# --- NEW FUNCTION: Print per-class results ---
+def print_per_class_results(coco_eval, class_names):
+    """打印每个类别的 AP@[0.5:0.95] 和 AR@100 结果。"""
+    eval_results = coco_eval.eval
+    precisions = eval_results['precision'] # [T, R, K, A, M]
+    recalls = eval_results['recall']     # [T, K, A, M]
+    
+    num_classes = len(class_names)
+    ap_per_class = []
+    ar_per_class = []
+    
+    # T=0:10 (IoU=0.5:0.95), R=0:101 (Recall points), A=0 (Area=all), M=2 (maxDets=100)
+
+    for k in range(num_classes):
+        # 1. 计算 AP@[0.5:0.95]
+        # 对所有 IoU 和所有 Recall 阈值求平均
+        p = precisions[:, :, k, 0, 2]
+        # 排除 NaN/无效值 (-1)
+        p = p[p > -1] 
+        ap = np.mean(p) * 100.0 if p.size > 0 else np.nan
+        ap_per_class.append((class_names[k], ap))
+
+        # 2. 计算 AR@100
+        # 对所有 IoU 阈值求平均 (recall 数组已经是最大召回率)
+        r = recalls[:, k, 0, 2]
+        # 排除 NaN/无效值 (-1)
+        r = r[r > -1]
+        ar = np.mean(r) * 100.0 if r.size > 0 else np.nan
+        ar_per_class.append((class_names[k], ar))
+        
+    def format_table(title, data, metric_name):
+        print(f"\n{title}:")
+        num_cols = 3
+        CLASS_W = 18 # 最长类名 "electric bicycle" (16字符) + 缓冲
+        METRIC_W = 7 # "XX.XXX" 7字符
+        
+        # 1. 打印头部
+        header_cols = []
+        for _ in range(num_cols):
+             # 左对齐 'class'，右对齐 'AP' 或 'AR'
+             header_cols.append(f"{'class':<{CLASS_W}} {metric_name:>{METRIC_W}}")
+        # 使用 3 个空格分隔列
+        print("   ".join(header_cols)) 
+        
+        # 2. 打印分隔线 (可选，但有助于视觉分隔) 
+        # print("---" * (CLASS_W + METRIC_W + 3) * num_cols)      
+        
+        # 3. 打印数据行 # 按列主序索引，即先填满第一列再填第二列
+        num_rows = (len(data) + num_cols - 1) // num_cols
+        
+        for r in range(num_rows):
+            row_parts = []
+            for c in range(num_cols):
+                idx = r + c * num_rows 
+                if idx < len(data):
+                    class_name, metric_value = data[idx]
+                    # 格式化数值为三位小数
+                    metric_str = f"{metric_value:.3f}" if not np.isnan(metric_value) else "-"
+                    
+                    # 使用 ljust() 左对齐类名，使用 rjust() 右对齐数值
+                    row_parts.append(f"{class_name.ljust(CLASS_W)} {metric_str.rjust(METRIC_W)}")
+                else:
+                    # 填充空单元格
+                    row_parts.append(f"{' '.ljust(CLASS_W)} {' '.ljust(METRIC_W)}")
+            print("   ".join(row_parts)) # 使用 3 个空格分隔列
+            
+    format_table("per class AP", ap_per_class, "AP")
+    format_table("per class AR", ar_per_class, "AR")
+    print("="*50)
+
+
 # --- Main Evaluation Logic ---
 def evaluate_model():
     root_dir = "/home/lhl/Git/datasets/EvDET200K"
-    model_path = "/home/lhl/Git/yolox-bilibili-event/yolox_only_weights.pth"
+    model_path = "/home/lhl/Git/yolox-bilibili-event/logs/ep097-loss2.092-val_loss4.297.pth"
     phi = 's'
     num_classes = len(CLASS_NAMES)
     input_shape = (640, 640)
@@ -211,9 +282,15 @@ def evaluate_model():
     coco_dt = coco_gt.loadRes(results)
     coco_eval = COCOeval(coco_gt, coco_dt, 'bbox')
     
+    # 这一步计算所有指标并将结果存储在 coco_eval.eval 中
     coco_eval.evaluate()
     coco_eval.accumulate()
+    
+    # 打印标准 COCO 总结指标
     coco_eval.summarize()
+    
+    # --- 新增：打印每个类别的 AP/AR ---
+    print_per_class_results(coco_eval, CLASS_NAMES)
 
 if __name__ == "__main__":
     evaluate_model()

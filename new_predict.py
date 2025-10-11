@@ -130,8 +130,8 @@ if __name__ == "__main__":
     model = YoloBody(num_classes=num_classes, phi=phi)
     print(model.backbone)
     # 打印正在加载的权重文件路径
-    # model_path ='/home/lhl/Git/yolox-pytorch-bilibili/yolox_only_weights.pth'
-    model_path ='/home/lhl/Git/yolox-bilibili-event/yolox_only_weights.pth'
+    model_path ='/home/lhl/Git/yolox-pytorch-bilibili/yolox_only_weights.pth'
+    # model_path ='/home/lhl/Git/yolox-bilibili-event/logs/ep097-loss2.092-val_loss4.297.pth'
     print(f"正在从 {model_path} 加载模型权重...")
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     state_dict = torch.load(model_path, map_location=device)
@@ -146,7 +146,7 @@ if __name__ == "__main__":
 
     #================读取测试照片,进行letterbox变换================#
     # 创建一个虚拟输入张量 (Batch, Channels, Height, Width)
-    path = "/home/lhl/Git/yolox-pytorch-bilibili/img/0004.png"
+    path = "/home/lhl/Git/yolox-bilibili-event/test.png"
 
     img_info = {"id": 0}
     img_info["file_name"] = os.path.basename(path)
@@ -202,13 +202,13 @@ if __name__ == "__main__":
     #============获取FPN骨干网络的输出============#
     # 获取FPN的输出特征图
     fpn_outs = model.backbone(img)
-    print("--- FPN 输出维度 ---")
-    print(f"P3_out: {fpn_outs[0].shape}")
-    print(fpn_outs[0][0,0,0,:])
-    print(f"P4_out: {fpn_outs[1].shape}")
-    print(fpn_outs[1][0,0,0,:])
-    print(f"P5_out: {fpn_outs[2].shape}")
-    print(fpn_outs[2][0,0,0,:])
+    # print("--- FPN 输出维度 ---")
+    # print(f"P3_out: {fpn_outs[0].shape}")
+    # print(fpn_outs[0][0,0,0,:])
+    # print(f"P4_out: {fpn_outs[1].shape}")
+    # print(fpn_outs[1][0,0,0,:])
+    # print(f"P5_out: {fpn_outs[2].shape}")
+    # print(fpn_outs[2][0,0,0,:])
 
 
 
@@ -225,9 +225,9 @@ if __name__ == "__main__":
         [x.flatten(start_dim=2) for x in head_outputs], dim=2
     ).permute(0, 2, 1)
 
-    print("outputs")
-    print(outputs.shape)
-    print(outputs[0,0,:  ])
+    # print("outputs")
+    # print(outputs.shape)
+    # print(outputs[0,0,:  ])
 
     grids = []
     strides_tensor_list = []
@@ -248,20 +248,20 @@ if __name__ == "__main__":
         outputs[..., 4:]
     ], dim=-1)
 
-    print("decoded_outputs")
-    print(decoded_outputs.shape)
-    print(decoded_outputs[0,0,:  ])
+    # print("decoded_outputs")
+    # print(decoded_outputs.shape)
+    # print(decoded_outputs[0,0,:  ])
     #这里获取了模型的整体输出 torch.Size([1, 8400, 15])
 
 
     #进行postprocess，即非极大值抑制
     outputs = postprocess(decoded_outputs, num_classes=10, conf_thre=0.3, nms_thre=0.3, class_agnostic=True)
-    print("postprocess 后的 outputs")
-    print(len(outputs))
-    print(outputs[0].shape)
-    print(outputs[0][0,:  ])
+    # print("postprocess 后的 outputs")
+    # print(len(outputs))
+    # print(outputs[0].shape)
+    # print(outputs[0][0,:  ])
     
-    print(outputs,img_info)
+    # print(outputs,img_info)
 
 
     vis_folder = "./inference_results"
@@ -283,7 +283,7 @@ if __name__ == "__main__":
 
     # 获取整个模型的输出
     final_outputs= model(img)
-    print("\n--- 整个模型输出维度 ---")
-    print(f"P3_final_output: {final_outputs[0].shape}")
-    print(f"P4_final_output: {final_outputs[1].shape}")
-    print(f"P5_final_output: {final_outputs[2].shape}")
+    # print("\n--- 整个模型输出维度 ---")
+    # print(f"P3_final_output: {final_outputs[0].shape}")
+    # print(f"P4_final_output: {final_outputs[1].shape}")
+    # print(f"P5_final_output: {final_outputs[2].shape}")
