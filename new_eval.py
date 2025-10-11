@@ -155,26 +155,42 @@ def print_per_class_results(coco_eval, class_names):
         print("   ".join(header_cols)) 
         
         # 2. 打印分隔线 (可选，但有助于视觉分隔) 
-        # print("---" * (CLASS_W + METRIC_W + 3) * num_cols)      
         
-        # 3. 打印数据行 # 按列主序索引，即先填满第一列再填第二列
-        num_rows = (len(data) + num_cols - 1) // num_cols
+        # # 3. 打印数据行 # 按列主序索引，即先填满第一列再填第二列
+        # num_rows = (len(data) + num_cols - 1) // num_cols
         
-        for r in range(num_rows):
-            row_parts = []
-            for c in range(num_cols):
-                idx = r + c * num_rows 
-                if idx < len(data):
-                    class_name, metric_value = data[idx]
-                    # 格式化数值为三位小数
-                    metric_str = f"{metric_value:.3f}" if not np.isnan(metric_value) else "-"
+        # for r in range(num_rows):
+        #     row_parts = []
+        #     for c in range(num_cols):
+        #         idx = r + c * num_rows 
+        #         if idx < len(data):
+        #             class_name, metric_value = data[idx]
+        #             # 格式化数值为三位小数
+        #             metric_str = f"{metric_value:.3f}" if not np.isnan(metric_value) else "-"
                     
-                    # 使用 ljust() 左对齐类名，使用 rjust() 右对齐数值
-                    row_parts.append(f"{class_name.ljust(CLASS_W)} {metric_str.rjust(METRIC_W)}")
-                else:
-                    # 填充空单元格
-                    row_parts.append(f"{' '.ljust(CLASS_W)} {' '.ljust(METRIC_W)}")
-            print("   ".join(row_parts)) # 使用 3 个空格分隔列
+        #             # 使用 ljust() 左对齐类名，使用 rjust() 右对齐数值
+        #             row_parts.append(f"{class_name.ljust(CLASS_W)} {metric_str.rjust(METRIC_W)}")
+        #         else:
+        #             # 填充空单元格
+        #             row_parts.append(f"{' '.ljust(CLASS_W)} {' '.ljust(METRIC_W)}")
+        #     print("   ".join(row_parts)) # 使用 3 个空格分隔列
+            # 3. 打印数据行 (修改后的部分)
+        # 按行主序进行遍历和打印
+        for i in range(0, len(data), num_cols):
+            # 从数据列表中一次性取出当前行的所有元素
+            row_items = data[i:i + num_cols]
+            
+            row_parts = []
+            for class_name, metric_value in row_items:
+                # 格式化每个单元格
+                metric_str = f"{metric_value:.3f}" if not np.isnan(metric_value) else "-"
+                row_parts.append(f"{class_name.ljust(CLASS_W)} {metric_str.rjust(METRIC_W)}")
+                
+            # 如果当前行不满，则用空格补齐，确保对齐
+            while len(row_parts) < num_cols:
+                row_parts.append(f"{' '.ljust(CLASS_W)} {' '.ljust(METRIC_W)}")
+                
+            print("   ".join(row_parts))
             
     format_table("per class AP", ap_per_class, "AP")
     format_table("per class AR", ar_per_class, "AR")
@@ -184,11 +200,11 @@ def print_per_class_results(coco_eval, class_names):
 # --- Main Evaluation Logic ---
 def evaluate_model():
     root_dir = "/home/lhl/Git/datasets/EvDET200K"
-    model_path = "/home/lhl/Git/yolox-bilibili-event/logs/ep097-loss2.092-val_loss4.297.pth"
+    model_path = "/home/lhl/Git/YOLOX-main/YOLOX_outputs/evdet200k_noaug/yolox_base/epoch_45_ckpt.pth"
     phi = 's'
     num_classes = len(CLASS_NAMES)
     input_shape = (640, 640)
-    confidence = 0.001
+    confidence = 0.01
     nms_iou = 0.65
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
@@ -199,11 +215,36 @@ def evaluate_model():
     
     coco_gt = val_dataset.coco
     
+    # print(f"Loading model from {model_path}...")
+    # model = YoloBody(num_classes=num_classes, phi=phi)
+    # model.load_state_dict(torch.load(model_path, map_location=device))
+    # model = model.to(device).eval()
+    # print("Model loaded.")
+
     print(f"Loading model from {model_path}...")
+
+    # 1. 加载整个检查点文件
+    # 这一步会加载一个包含各种信息的字典
+    checkpoint = torch.load(model_path, map_location=device)
+
+    # 2. 提取模型的 state_dict
+    # YOLOX 官方和训练检查点通常将模型的 state_dict 存储在 'model' 键下。
+    # 否则，假设加载的内容已经是纯净的 state_dict。
+    if isinstance(checkpoint, dict) and 'model' in checkpoint:
+        model_state_dict = checkpoint['model']
+        print("Checkpoint is a full training checkpoint. Extracted 'model' state_dict.")
+    else:
+        # 适用于只保存了纯净权重文件的情况 (例如: torch.save(model.state_dict(), ...))
+        model_state_dict = checkpoint
+        print("Checkpoint is a pure state_dict file.")
+
+    # 3. 创建模型并加载提取出的权重
     model = YoloBody(num_classes=num_classes, phi=phi)
-    model.load_state_dict(torch.load(model_path, map_location=device))
+    model.load_state_dict(model_state_dict)
+
+    # 4. 移动到设备并设置评估模式
     model = model.to(device).eval()
-    print("Model loaded.")
+    print("Model loaded successfully with weights only.")
 
     print("Starting evaluation...")
     results = []
